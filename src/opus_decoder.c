@@ -367,7 +367,6 @@ int opus_decode_native(OpusDecoder *st, const unsigned char *data, opus_int32 le
    opus_int16 size[48];
    const unsigned char *padding;
    opus_int32 padding_len;
-   OpusExtensionIterator iter;
    if (decode_fec<0 || decode_fec>1) return OPUS_BAD_ARG;
    if ((decode_fec || len==0 || data==NULL) && frame_size%(st->Fs/400)!=0) return OPUS_BAD_ARG;
    if (len==0 || data==NULL) {
@@ -395,7 +394,6 @@ int opus_decode_native(OpusDecoder *st, const unsigned char *data, opus_int32 le
       padding_len = 0;
    }
    if (count<0) return count;
-   opus_extension_iterator_init(&iter, padding, padding_len, count);
 
    data += offset;
 
