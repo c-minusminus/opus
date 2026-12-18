@@ -8,15 +8,15 @@
 
 #ifndef DISABLE_FLOAT_API
 
-void opus_pcm_soft_clip_impl(float *_x, int N, int C, float *declip_mem, int arch) {
+void opus_pcm_soft_clip_impl(float *_x, int N, float *declip_mem, int arch) {
    int c;
    int i;
    float *x;
    int all_within_neg1pos1;
 
-   if (C<1 || N<1 || !_x || !declip_mem) return;
+   if (N<1 || !_x || !declip_mem) return;
 
-   all_within_neg1pos1 = opus_limit2_checkwithin1(_x, N*C, arch);
+   all_within_neg1pos1 = opus_limit2_checkwithin1(_x, N, arch);
 
    for (c=0;c<C;c++) {
       float a;
@@ -26,8 +26,8 @@ void opus_pcm_soft_clip_impl(float *_x, int N, int C, float *declip_mem, int arc
       x = _x+c;
       a = declip_mem[c];
       for (i=0;i<N;i++) {
-         if (x[i*C]*a>=0) break;
-         x[i*C] = x[i*C]+a*x[i*C]*x[i*C];
+         if (x[i]*a>=0) break;
+         x[i] += a*x[i]*x[i];
       }
 
       curr=0;
@@ -38,25 +38,25 @@ void opus_pcm_soft_clip_impl(float *_x, int N, int C, float *declip_mem, int arc
          int special=0;
          int peak_pos;
          if (all_within_neg1pos1) i = N;
-         else for (i=curr;i<N;i++) if (x[i*C]>1 || x[i*C]<-1) break;
+         else for (i=curr;i<N;i++) if (x[i]>1 || x[i]<-1) break;
          if (i==N) { a=0; break; }
          peak_pos = i;
          start=end=i;
          maxval=ABS16(x[i*C]);
-         while (start>0 && x[i*C]*x[(start-1)*C]>=0) start--;
-         while (end<N && x[i*C]*x[end*C]>=0) {
+         while (start>0 && x[i]*x[start-1]>=0) start--;
+         while (end<N && x[i]*x[end]>=0) {
             if (ABS16(x[end*C])>maxval) {
-               maxval = ABS16(x[end*C]);
+               maxval = ABS16(x[end]);
                peak_pos = end;
             }
             end++;
          }
-         special = (start==0 && x[i*C]*x[0]>=0);
+         special = (start==0 && x[i]*x[0]>=0);
 
          a=(maxval-1)/(maxval*maxval);
          a += a*2.4e-7f;
-         if (x[i*C]>0) a = -a;
-         for (i=start;i<end;i++) x[i*C] = x[i*C]+a*x[i*C]*x[i*C];
+         if (x[i]>0) a = -a;
+         for (i=start;i<end;i++) x[i] += a*x[i]*x[i];
 
          if (special && peak_pos>=2) {
             float delta;
@@ -64,8 +64,8 @@ void opus_pcm_soft_clip_impl(float *_x, int N, int C, float *declip_mem, int arc
             delta = offset / peak_pos;
             for (i=curr;i<peak_pos;i++) {
                offset -= delta;
-               x[i*C] += offset;
-               x[i*C] = MAX16(-1.f, MIN16(1.f, x[i*C]));
+               x[i] += offset;
+               x[i] = MAX16(-1.f, MIN16(1.f, x[i]));
             }
          }
          curr = end;
@@ -75,8 +75,8 @@ void opus_pcm_soft_clip_impl(float *_x, int N, int C, float *declip_mem, int arc
    }
 }
 
-OPUS_EXPORT void opus_pcm_soft_clip(float *_x, int N, int C, float *declip_mem) {
-   opus_pcm_soft_clip_impl(_x, N, C, declip_mem, 0);
+OPUS_EXPORT void opus_pcm_soft_clip(float *_x, int N, float *declip_mem) {
+   opus_pcm_soft_clip_impl(_x, N, declip_mem, 0);
 }
 
 #endif
