@@ -1,13 +1,3 @@
-#ifdef HAVE_CONFIG_H
-#include "config.h"
-#endif
-
-#include "opus.h"
-#include "mathops.h"
-#include "opus_private.h"
-
-#ifndef DISABLE_FLOAT_API
-
 void opus_pcm_soft_clip_impl(float *_x, int N, float *declip_mem, int arch) {
    float *x;
 
@@ -70,12 +60,6 @@ void opus_pcm_soft_clip_impl(float *_x, int N, float *declip_mem, int arch) {
    declip_mem[0] = a;
 }
 
-OPUS_EXPORT void opus_pcm_soft_clip(float *_x, int N, float *declip_mem) {
-   opus_pcm_soft_clip_impl(_x, N, declip_mem, 0);
-}
-
-#endif
-
 static int parse_size(const unsigned char *data, opus_int32 len, opus_int16* size) {
    if (len<1) {
       *size = -1;
@@ -107,7 +91,7 @@ int opus_packet_get_samples_per_frame(const unsigned char* data, opus_int32 Fs) 
    return audiosize;
 }
 
-int opus_packet_parse_impl(const unsigned char *data, opus_int32 len, int self_delimited, unsigned char *out_toc, const unsigned char *frames[48], opus_int16 size[48], int *payload_offset, opus_int32 *packet_offset, const unsigned char **padding, opus_int32 *padding_len) {
+int opus_packet_parse_impl(const unsigned char *data, opus_int32 len, int self_delimited, unsigned char *out_toc, const unsigned char *frames[48], opus_int16 size[48], int *payload_offset, opus_int32 *packet_offset) {
    int i, bytes;
    int count;
    int cbr;
@@ -116,11 +100,6 @@ int opus_packet_parse_impl(const unsigned char *data, opus_int32 len, int self_d
    opus_int32 last_size;
    opus_int32 pad = 0;
    const unsigned char *data0 = data;
-
-   if (padding != NULL) {
-      *padding = NULL;
-      *padding_len = 0;
-   }
 
    if (size==NULL || len<0) return OPUS_BAD_ARG;
    if (len==0) return OPUS_INVALID_PACKET;
@@ -211,17 +190,9 @@ int opus_packet_parse_impl(const unsigned char *data, opus_int32 len, int self_d
       data += size[i];
    }
 
-   if (padding != NULL) {
-      *padding = data;
-      *padding_len = pad;
-   }
    if (packet_offset) *packet_offset = pad+(opus_int32)(data-data0);
 
    if (out_toc) *out_toc = toc;
 
    return count;
-}
-
-int opus_packet_parse(const unsigned char *data, opus_int32 len, unsigned char *out_toc, const unsigned char *frames[48], opus_int16 size[48], int *payload_offset) {
-   return opus_packet_parse_impl(data, len, 0, out_toc, frames, size, payload_offset, NULL, NULL, NULL);
 }
