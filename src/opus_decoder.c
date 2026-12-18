@@ -4,8 +4,6 @@ struct OpusDecoder {
    opus_int32   Fs;
    silk_DecControlStruct DecControl;
    int          decode_gain;
-   int          complexity;
-   int          ignore_extensions;
    int          arch;
    int          bandwidth;
    int          mode;
@@ -42,7 +40,6 @@ int opus_decoder_init(OpusDecoder *st, opus_int32 Fs) {
    st->celt_dec_offset = st->silk_dec_offset+silkDecSizeBytes;
    silk_dec = (char*)st+st->silk_dec_offset;
    celt_dec = (CELTDecoder*)((char*)st+st->celt_dec_offset);
-   st->complexity = 0;
 
    st->Fs = Fs;
    st->DecControl.API_sampleRate = st->Fs;
@@ -83,12 +80,11 @@ OpusDecoder *opus_decoder_create(opus_int32 Fs, int *error) {
 }
 
 static void smooth_fade(const opus_res *in1, const opus_res *in2, opus_res *out, int overlap, const celt_coef *window, opus_int32 Fs) {
-   int i, c;
    int inc = IMAX(1, 48000/Fs);
-   for (i=0;i<overlap;i++) {
+   for (int i=0;i<overlap;i++) {
       opus_val16 w = COEF2VAL16(window[i*inc]);
       w = MULT16_16_Q15(w, w);
-      out[i+c] = SHR32(MAC16_16(MULT16_16(w,in2[i+c]), Q15ONE-w, in1[i+c]), 15);
+      out[i] = SHR32(MAC16_16(MULT16_16(w,in2[i]), Q15ONE-w, in1[i]), 15);
    }
 }
 
@@ -122,7 +118,6 @@ static int opus_decode_frame(OpusDecoder *st, const unsigned char *data, opus_in
    int redundancy=0;
    int redundancy_bytes = 0;
    int celt_to_silk=0;
-   int c;
    int F2_5, F5, F10, F20;
    const celt_coef *window;
    opus_uint32 redundant_rng = 0;
@@ -225,7 +220,7 @@ static int opus_decode_frame(OpusDecoder *st, const unsigned char *data, opus_in
         if(silk_ret) {
            if (lost_flag) {
               silk_frame_size = frame_size - decoded_samples;
-              for (i=0;i<silk_frame_sizei++) pcm_ptr[i] = 0;
+              for (i=0;i<silk_frame_size;i++) pcm_ptr[i] = 0;
            } else return OPUS_INTERNAL_ERROR;
         }
         pcm_ptr += silk_frame_size;
@@ -318,7 +313,7 @@ static int opus_decode_frame(OpusDecoder *st, const unsigned char *data, opus_in
       smooth_fade(pcm+st->frame_size-F2_5, redundant_audio+F2_5, pcm+frame_size-F2_5, F2_5, window, st->Fs);
    }
    if (redundancy && celt_to_silk && (st->prev_mode != MODE_SILK_ONLY || st->prev_redundancy)) {
-      for (i=0;i<F2_5;i++) pcm[i+c] = redundant_audio[i+c];
+      for (i=0;i<F2_5;i++) pcm[i] = redundant_audio[i];
       smooth_fade(redundant_audio+F2_5, pcm+F2_5, pcm+F2_5, F2_5, window, st->Fs);
    }
    if (transition) {
@@ -355,8 +350,6 @@ int opus_decode_native(OpusDecoder *st, const unsigned char *data, opus_int32 le
    unsigned char toc;
    int packet_frame_size, packet_bandwidth, packet_mode;
    opus_int16 size[48];
-   const unsigned char *padding;
-   opus_int32 padding_len;
    if (decode_fec<0 || decode_fec>1) return OPUS_BAD_ARG;
    if ((decode_fec || len==0 || data==NULL) && frame_size%(st->Fs/400)!=0) return OPUS_BAD_ARG;
    if (len==0 || data==NULL) {
@@ -377,11 +370,7 @@ int opus_decode_native(OpusDecoder *st, const unsigned char *data, opus_int32 le
    packet_bandwidth = opus_packet_get_bandwidth(data);
    packet_frame_size = opus_packet_get_samples_per_frame(data, st->Fs);
 
-   count = opus_packet_parse_impl(data, len, self_delimited, &toc, NULL, size, &offset, packet_offset, &padding, &padding_len);
-   if (st->ignore_extensions) {
-      padding = NULL;
-      padding_len = 0;
-   }
+   count = opus_packet_parse_impl(data, len, self_delimited, &toc, NULL, size, &offset, packet_offset, NULL, NULL);
    if (count<0) return count;
 
    data += offset;
