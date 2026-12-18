@@ -492,19 +492,14 @@ static int opus_decode_frame(OpusDecoder *st, const unsigned char *data,
       MUST_SUCCEED(celt_decoder_ctl(celt_dec, OPUS_GET_FINAL_RANGE(&redundant_rng)));
    }
 
-   /* MUST be after PLC */
    MUST_SUCCEED(celt_decoder_ctl(celt_dec, CELT_SET_START_BAND(start_band)));
 
    if (mode != MODE_SILK_ONLY)
    {
       int celt_frame_size = IMIN(F20, frame_size);
-      /* Make sure to discard any previous CELT state */
       if (mode != st->prev_mode && st->prev_mode > 0 && !st->prev_redundancy)
          MUST_SUCCEED(celt_decoder_ctl(celt_dec, OPUS_RESET_STATE));
-      /* Decode CELT */
-      celt_ret = celt_decode_with_ec_dred(celt_dec, decode_fec ? NULL : data,
-                                     len, pcm, celt_frame_size, &dec, celt_accum
-                                     ARG_QEXT(ext ? ext->data : NULL) ARG_QEXT(ext ? ext->len : 0));
+      celt_ret = celt_decode_with_ec(celt_dec, decode_fec ? NULL : data, len, pcm, celt_frame_size, &dec, celt_accum);
       celt_decoder_ctl(celt_dec, OPUS_GET_FINAL_RANGE(&st->rangeFinal));
    } else {
       unsigned char silence[2] = {0xFF, 0xFF};
@@ -513,8 +508,6 @@ static int opus_decode_frame(OpusDecoder *st, const unsigned char *data,
          for (i=0;i<frame_size*st->channels;i++)
             pcm[i] = 0;
       }
-      /* For hybrid -> SILK transitions, we let the CELT MDCT
-         do a fade-out by decoding a silence frame */
       if (st->prev_mode == MODE_HYBRID && !(redundancy && celt_to_silk && st->prev_redundancy) )
       {
          MUST_SUCCEED(celt_decoder_ctl(celt_dec, CELT_SET_START_BAND(0)));
@@ -614,7 +607,7 @@ static int opus_decode_frame(OpusDecoder *st, const unsigned char *data,
 
 int opus_decode_native(OpusDecoder *st, const unsigned char *data,
       opus_int32 len, opus_res *pcm, int frame_size, int decode_fec,
-      int self_delimited, opus_int32 *packet_offset, int soft_clip, const OpusDRED *dred, opus_int32 dred_offset)
+      int self_delimited, opus_int32 *packet_offset, int soft_clip)
 {
    int i, nb_samples;
    int count, offset;
@@ -631,8 +624,6 @@ int opus_decode_native(OpusDecoder *st, const unsigned char *data,
    /* For FEC/PLC, frame_size has to be to have a multiple of 2.5 ms */
    if ((decode_fec || len==0 || data==NULL) && frame_size%(st->Fs/400)!=0)
       return OPUS_BAD_ARG;
-   (void)dred;
-   (void)dred_offset;
    if (len==0 || data==NULL)
    {
       int pcm_count=0;
@@ -674,12 +665,12 @@ int opus_decode_native(OpusDecoder *st, const unsigned char *data,
       int ret;
       /* If no FEC can be present, run the PLC (recursive call) */
       if (frame_size < packet_frame_size || packet_mode == MODE_CELT_ONLY || st->mode == MODE_CELT_ONLY)
-         return opus_decode_native(st, NULL, 0, pcm, frame_size, 0, 0, NULL, soft_clip, NULL, 0);
+         return opus_decode_native(st, NULL, 0, pcm, frame_size, 0, 0, NULL, soft_clip);
       /* Otherwise, run the PLC on everything except the size for which we might have FEC */
       duration_copy = st->last_packet_duration;
       if (frame_size-packet_frame_size!=0)
       {
-         ret = opus_decode_native(st, NULL, 0, pcm, frame_size-packet_frame_size, 0, 0, NULL, soft_clip, NULL, 0);
+         ret = opus_decode_native(st, NULL, 0, pcm, frame_size-packet_frame_size, 0, 0, NULL, soft_clip);
          if (ret<0)
          {
             st->last_packet_duration = duration_copy;
@@ -763,7 +754,7 @@ int opus_decode(OpusDecoder *st, const unsigned char *data,
 {
    if(frame_size<=0)
       return OPUS_BAD_ARG;
-   return opus_decode_native(st, data, len, pcm, frame_size, decode_fec, 0, NULL, 0, NULL, 0);
+   return opus_decode_native(st, data, len, pcm, frame_size, decode_fec, 0, NULL, 0);
 }
 #else
 int opus_decode(OpusDecoder *st, const unsigned char *data,
@@ -790,7 +781,7 @@ int opus_decode(OpusDecoder *st, const unsigned char *data,
        celt_assert(st->channels == 1 || st->channels == 2);
        ALLOC(out, frame_size*st->channels, opus_res);
 
-       ret = opus_decode_native(st, data, len, out, frame_size, decode_fec, 0, NULL, OPTIONAL_CLIP, NULL, 0);
+       ret = opus_decode_native(st, data, len, out, frame_size, decode_fec, 0, NULL, OPTIONAL_CLIP);
        if (ret > 0)
        {
 # if defined(FIXED_POINT)
@@ -812,7 +803,7 @@ int opus_decode24(OpusDecoder *st, const unsigned char *data,
 {
    if(frame_size<=0)
       return OPUS_BAD_ARG;
-   return opus_decode_native(st, data, len, pcm, frame_size, decode_fec, 0, NULL, 0, NULL, 0);
+   return opus_decode_native(st, data, len, pcm, frame_size, decode_fec, 0, NULL, 0);
 }
 #else
 int opus_decode24(OpusDecoder *st, const unsigned char *data,
@@ -839,7 +830,7 @@ int opus_decode24(OpusDecoder *st, const unsigned char *data,
        celt_assert(st->channels == 1 || st->channels == 2);
        ALLOC(out, frame_size*st->channels, opus_res);
 
-       ret = opus_decode_native(st, data, len, out, frame_size, decode_fec, 0, NULL, 0, NULL, 0);
+       ret = opus_decode_native(st, data, len, out, frame_size, decode_fec, 0, NULL, 0);
        if (ret > 0)
        {
           nb_samples = ret*st->channels;
@@ -860,7 +851,7 @@ int opus_decode_float(OpusDecoder *st, const unsigned char *data,
 {
    if(frame_size<=0)
       return OPUS_BAD_ARG;
-   return opus_decode_native(st, data, len, pcm, frame_size, decode_fec, 0, NULL, 0, NULL, 0);
+   return opus_decode_native(st, data, len, pcm, frame_size, decode_fec, 0, NULL, 0);
 }
 # else
 int opus_decode_float(OpusDecoder *st, const unsigned char *data,
@@ -887,7 +878,7 @@ int opus_decode_float(OpusDecoder *st, const unsigned char *data,
    celt_assert(st->channels == 1 || st->channels == 2);
    ALLOC(out, frame_size*st->channels, opus_res);
 
-   ret = opus_decode_native(st, data, len, out, frame_size, decode_fec, 0, NULL, 0, NULL, 0);
+   ret = opus_decode_native(st, data, len, out, frame_size, decode_fec, 0, NULL, 0);
    if (ret > 0)
    {
       for (i=0;i<ret*st->channels;i++)
@@ -1182,129 +1173,4 @@ int opus_decoder_get_nb_samples(const OpusDecoder *dec,
       const unsigned char packet[], opus_int32 len)
 {
    return opus_packet_get_nb_samples(packet, len, dec->Fs);
-}
-
-struct OpusDREDDecoder {
-   int loaded;
-   int arch;
-   opus_uint32 magic;
-};
-
-#define VALIDATE_DRED_DECODER(st)
-
-int opus_dred_decoder_get_size(void)
-{
-  return sizeof(OpusDREDDecoder);
-}
-
-int opus_dred_decoder_init(OpusDREDDecoder *dec)
-{
-   int ret = 0;
-   dec->loaded = 0;
-   dec->arch = opus_select_arch();
-   /* To make sure nobody forgets to init, use a magic number. */
-   dec->magic = 0xD8EDDEC0;
-   return (ret == 0) ? OPUS_OK : OPUS_UNIMPLEMENTED;
-}
-
-OpusDREDDecoder *opus_dred_decoder_create(int *error)
-{
-   int ret;
-   OpusDREDDecoder *dec;
-   dec = (OpusDREDDecoder *)opus_alloc(opus_dred_decoder_get_size());
-   if (dec == NULL)
-   {
-      if (error)
-         *error = OPUS_ALLOC_FAIL;
-      return NULL;
-   }
-   ret = opus_dred_decoder_init(dec);
-   if (error)
-      *error = ret;
-   if (ret != OPUS_OK)
-   {
-      opus_free(dec);
-      dec = NULL;
-   }
-   return dec;
-}
-
-void opus_dred_decoder_destroy(OpusDREDDecoder *dec)
-{
-   if (dec) dec->magic = 0xDE57801D;
-   opus_free(dec);
-}
-
-int opus_dred_decoder_ctl(OpusDREDDecoder *dred_dec, int request, ...)
-{
-  (void)dred_dec;
-  (void)request;
-  return OPUS_UNIMPLEMENTED;
-}
-
-int opus_dred_get_size(void)
-{
-  return 0;
-}
-
-OpusDRED *opus_dred_alloc(int *error)
-{
-  if (error) *error = OPUS_UNIMPLEMENTED;
-  return NULL;
-}
-
-void opus_dred_free(OpusDRED *dec)
-{
-  (void)dec;
-}
-
-int opus_dred_parse(OpusDREDDecoder *dred_dec, OpusDRED *dred, const unsigned char *data, opus_int32 len, opus_int32 max_dred_samples, opus_int32 sampling_rate, int *dred_end, int defer_processing)
-{
-   (void)dred_dec;
-   (void)dred;
-   (void)data;
-   (void)len;
-   (void)max_dred_samples;
-   (void)sampling_rate;
-   (void)defer_processing;
-   (void)dred_end;
-   return OPUS_UNIMPLEMENTED;
-}
-
-int opus_dred_process(OpusDREDDecoder *dred_dec, const OpusDRED *src, OpusDRED *dst)
-{
-   (void)dred_dec;
-   (void)src;
-   (void)dst;
-   return OPUS_UNIMPLEMENTED;
-}
-
-int opus_decoder_dred_decode(OpusDecoder *st, const OpusDRED *dred, opus_int32 dred_offset, opus_int16 *pcm, opus_int32 frame_size)
-{
-   (void)st;
-   (void)dred;
-   (void)dred_offset;
-   (void)pcm;
-   (void)frame_size;
-   return OPUS_UNIMPLEMENTED;
-}
-
-int opus_decoder_dred_decode24(OpusDecoder *st, const OpusDRED *dred, opus_int32 dred_offset, opus_int32 *pcm, opus_int32 frame_size)
-{
-   (void)st;
-   (void)dred;
-   (void)dred_offset;
-   (void)pcm;
-   (void)frame_size;
-   return OPUS_UNIMPLEMENTED;
-}
-
-int opus_decoder_dred_decode_float(OpusDecoder *st, const OpusDRED *dred, opus_int32 dred_offset, float *pcm, opus_int32 frame_size)
-{
-   (void)st;
-   (void)dred;
-   (void)dred_offset;
-   (void)pcm;
-   (void)frame_size;
-   return OPUS_UNIMPLEMENTED;
 }
