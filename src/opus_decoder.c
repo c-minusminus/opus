@@ -370,7 +370,7 @@ int opus_decode_native(OpusDecoder *st, const unsigned char *data, opus_int32 le
    packet_bandwidth = opus_packet_get_bandwidth(data);
    packet_frame_size = opus_packet_get_samples_per_frame(data, st->Fs);
 
-   count = opus_packet_parse_impl(data, len, self_delimited, &toc, NULL, size, &offset, packet_offset, NULL, NULL);
+   count = opus_packet_parse_impl(data, len, self_delimited, &toc, NULL, size, &offset, packet_offset);
    if (count<0) return count;
 
    data += offset;
